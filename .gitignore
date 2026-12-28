@@ -1,0 +1,14 @@
+*
+!/.gitignore
+!/README.md
+!/app/
+!/app/*.py
+!/tests/
+!/tests/*.py
+!/tests/*.md
+!/examples/
+!/examples/*.py
+!/examples/*.md
+!/examples/policy.json
+!/docs/
+!/docs/*.md
