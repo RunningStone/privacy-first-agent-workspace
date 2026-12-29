@@ -1015,7 +1015,7 @@ class DoctorTest(Case):
         launcher = folder / "python3"
         launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
         launcher.chmod(0o755)
-        for args, expected in ((["--version"], (0, b"2.0.0\n", b"")),
+        for args, expected in ((["--version"], (0, b"2.1.0\n", b"")),
                                (["doctor"], (0, b"python OK\nage OK\nage-keygen OK\n", b"")),
                                (["doctor", "extra"], DENIED)):
             result = subprocess.run([APP, *args], capture_output=True, check=False,
