@@ -12,7 +12,8 @@ you approve.
 
 - Linux or macOS
 - Python 3.11 or later, with no extra packages
-- `age` and `age-keygen` 1.4.0 on `PATH`, in a folder given by its absolute path
+- `age` and `age-keygen` 1.4.0 on `PATH`, in a folder given by its absolute path. `register-candidate` and
+  `verify-candidate` do not need them.
 
 ## Install
 
@@ -44,7 +45,7 @@ you approve.
 2. Build `paw.pyz` from the release tag:
 
    ```sh
-   git clone --branch v2.0.0 --depth 1 https://github.com/RunningStone/privacy-first-agent-workspace.git
+   git clone --branch v2.1.0 --depth 1 https://github.com/RunningStone/privacy-first-agent-workspace.git
    cd privacy-first-agent-workspace
    python3 -IS -m zipapp app -o paw.pyz -p '/usr/bin/env -S python3 -IS'
    ```
@@ -225,11 +226,133 @@ delete `identity`, `rules.json` or `state.json`.
   power loss.
 - The file system must support locks on the parent folders. Some network file systems do not.
 
+## Register a daily candidate
+
+`register-candidate` stores one reviewed work package as a version that never changes. It copies the masked
+files into PUBLIC, and the control files, your approval and a receipt into PRIVATE. It does not review, run
+or activate anything. You decide what the approval contains.
+
+PUBLIC and PRIVATE must be two existing project folders that belong to you and that nobody else can write
+to. They can be a finished pair from `migrate` or two ordinary folders. An unfinished migration, a
+`baseline` folder and the folders of `cold/preserve.py` are refused.
+
+This example runs in the folder that holds `paw.pyz` and makes a folder named `day`.
+
+1. Make two projects and a small package. If `day` exists already, `mkdir` fails and nothing is written. In
+   that case, stop and start again in another folder with a copy of `paw.pyz`:
+
+   ```sh
+   (umask 077 && mkdir day && mkdir day/open day/closed day/work day/control &&
+     printf 'total = 3\nprint(total)\n' > day/work/total.py &&
+     printf 'Reviewed total.py for r1\n' > day/control/review.txt)
+   ```
+
+2. Review every file. Then write an approval that lists the size in bytes and the SHA-256 of each one. For
+   your own files, `wc -c < FILE` prints the size and `sha256sum FILE` prints the digest. On macOS, use
+   `shasum -a 256 FILE`.
+
+   ```sh
+   (umask 077 && set -C && cat > day/approval-r1.json) <<'END'
+   {
+     "format": 1, "candidate": "r1", "control_version": "c1",
+     "work": {"total.py": {"size": 23,
+       "sha256": "cff4d2fe47a89d71c6a1df492943733b2cf5e952e08d286b3b6363c1f663ed1c"}},
+     "control": {"review.txt": {"size": 25,
+       "sha256": "eb3feba5ce771081a08d966cab34c3a95268f9e571ef0f2b2232fce239396a8c"}}
+   }
+   END
+   ```
+
+   `set -C` makes the shell refuse to overwrite an approval that exists already.
+
+3. Register the package, then verify it. Each command prints `OK`:
+
+   ```sh
+   python3 -IS paw.pyz register-candidate --public day/open --private day/closed --candidate r1 \
+     --work day/work --control day/control --approval day/approval-r1.json
+   python3 -IS paw.pyz verify-candidate --public day/open --private day/closed --candidate r1
+   ```
+
+4. Print the digest of `day/closed/daily-candidates/r1/receipt.json` and keep it somewhere outside PRIVATE.
+
+| Folder | Content of `daily-candidates/r1` |
+|---|---|
+| PUBLIC | `work` (the approved files) |
+| PRIVATE | `control` (the control files), `approval.json` (your approval), `receipt.json` (the version and the digest of the approval) |
+
+`verify-candidate` reads only these two folders, so you can move the projects or delete the package. Keep
+the permissions when you copy a project. In PRIVATE, `daily-candidates` and everything in it must stay
+closed to other users.
+
+### Change a candidate or go back
+
+Never edit files inside `daily-candidates`. Edit a separate copy, review it again, and register it as a new
+version with a new approval. This example writes the changed package to new folders:
+
+```sh
+(umask 077 && set -C && mkdir day/work-r2 && mkdir day/control-r2 &&
+  printf 'total = 4\nprint(total)\n' > day/work-r2/total.py &&
+  printf 'Reviewed total.py for r2\n' > day/control-r2/review.txt &&
+  cat > day/approval-r2.json) <<'END'
+{
+  "format": 1, "candidate": "r2", "control_version": "c2",
+  "work": {"total.py": {"size": 23,
+    "sha256": "17ba7394c0fb34eee885f128989dc708133f1a3fb1ab01f35541fe5bccae6557"}},
+  "control": {"review.txt": {"size": 25,
+    "sha256": "7226bd4fab7e39622d85fd0a79b1eb5f87dc58d212b6fdd91eb222c0e4d95052"}}
+}
+END
+python3 -IS paw.pyz register-candidate --public day/open --private day/closed --candidate r2 \
+  --work day/work-r2 --control day/control-r2 --approval day/approval-r2.json
+```
+
+To go back, verify the earlier version and copy its files to a new folder. If `day/work-r1` exists already,
+`mkdir` fails and nothing is copied. Your edits in `day/work-r2` stay as they are:
+
+```sh
+python3 -IS paw.pyz verify-candidate --public day/open --private day/closed --candidate r1 &&
+  (umask 077 && mkdir day/work-r1 && cp -R day/open/daily-candidates/r1/work/. day/work-r1/)
+```
+
+### What a package may contain
+
+- `candidate` and `control_version` have 1 to 64 lowercase letters, digits and hyphens, and do not start
+  with a hyphen. `control_version` is your own label for the reviewed control files.
+- Both folders contain at least one file, only UTF-8 text without NUL, and no empty folders. Each file and
+  the approval can have at most 4 MiB. All work files together can have 16 MiB, and all control files 4 MiB.
+- Work files end in `.py`, `.md`, `.txt`, `.csv` or `.jsonl`, or have no dot in their name.
+- In the work folder, no file or folder name may start with a dot or be `control`, `private`, `identity`,
+  `rules.json`, `map.json`, `state.json`, `approval.json` or `receipt.json`. Names that start with
+  `identity.` are refused too. Letter case makes no difference.
+- A work file is refused if it contains an `age` secret key, a private PEM key or 64 hexadecimal digits in
+  a row. It is also refused if it, or a line of a `.jsonl` file, is a JSON object with the key `map`,
+  `identity`, `control_version` or `approval_sha256`. A work file and a control file with the same content
+  are refused.
+- Folders such as `.git` and `__pycache__` are refused, not skipped. The rules for links, names and special
+  files under [Limits](#limits) apply too.
+- The control folder, its files and the approval must be closed to other users. Nobody else may be able to
+  write to the work folder.
+- The two projects, the two package folders and the approval must not lie inside one another.
+
+These checks find only known control files. They cannot tell whether other text is sensitive.
+
+### If registration fails
+
+Run `verify-candidate` first. If it prints `OK`, the version is registered, and only the last message was
+lost. If it prints `DENIED`, correct the cause. If `daily-candidates` already holds a folder for this
+version in either project, keep that folder and use a new version with a new approval.
+
+A command that fails or is killed can also leave its own draft in `daily-candidates`. Its name is `.paw-`
+and 32 characters. `paw` never uses, changes or deletes it later.
+
+`verify-candidate` trusts PRIVATE. The receipt shows that a version matches its approval, not who approved
+it. If someone replaces the whole version in both projects, only the receipt digest that you kept shows it.
+
 ## Preserve a whole tree
 
 `cold/preserve.py` keeps a complete folder as one encrypted archive for offline storage. It masks nothing
 and leaves nothing out, so the archive includes `.git`, caches and links. The script is not part of
-`paw.pyz` or of release 2.0.0. Run it from a clone of this repository.
+`paw.pyz`. Run it from a clone of this repository.
 
 It needs Linux, Python 3.12, GNU tar 1.35, and `age` and `age-keygen` 1.4.0. Every folder on `PATH` must be
 an absolute path. You must own every item in SOURCE, and no program may use SOURCE while the script runs.
@@ -308,4 +431,5 @@ is `.cold-` and 32 characters.
 ## Other commands
 
 `import`, `grant`, `run` and `recover` work as before. Run `python3 -IS paw.pyz COMMAND --help` for
-their arguments. A new `paw.pyz` has a new SHA-256, so update `tool_sha256` in each approval.
+their arguments. A new `paw.pyz` has a new SHA-256. Keep the old file while an approval still names its
+digest in `tool_sha256`, and give the new file another name or folder.
