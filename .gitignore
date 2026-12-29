@@ -3,6 +3,8 @@
 !/README.md
 !/app/
 !/app/*.py
+!/cold/
+!/cold/preserve.py
 !/tests/
 !/tests/*.py
 !/tests/*.md
