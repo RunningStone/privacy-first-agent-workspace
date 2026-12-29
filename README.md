@@ -225,6 +225,86 @@ delete `identity`, `rules.json` or `state.json`.
   power loss.
 - The file system must support locks on the parent folders. Some network file systems do not.
 
+## Preserve a whole tree
+
+`cold/preserve.py` keeps a complete folder as one encrypted archive for offline storage. It masks nothing
+and leaves nothing out, so the archive includes `.git`, caches and links. The script is not part of
+`paw.pyz` or of release 2.0.0. Run it from a clone of this repository.
+
+It needs Linux, Python 3.12, GNU tar 1.35, and `age` and `age-keygen` 1.4.0. Every folder on `PATH` must be
+an absolute path. You must own every item in SOURCE, and no program may use SOURCE while the script runs.
+Before you start, check that SOURCE contains no bind mounts. The script refuses other file systems, but it
+cannot detect a bind mount from the same file system.
+
+1. Record what SOURCE holds now. If you have several folders, freeze all of them before you seal any:
+
+   ```sh
+   python3 -IS cold/preserve.py freeze --source "demo/my project" --private demo/key
+   ```
+
+2. Encrypt SOURCE. PUBLIC appears only after the archive decrypts to the frozen content:
+
+   ```sh
+   python3 -IS cold/preserve.py seal --source "demo/my project" --public demo/cold --private demo/key
+   ```
+
+3. Check the pair at any later time. This step does not need SOURCE, and both folders may have moved.
+   PRIVATE and its files must still belong to you and stay closed to other users:
+
+   ```sh
+   python3 -IS cold/preserve.py verify --public demo/cold --private demo/key
+   ```
+
+To check that SOURCE is still what you froze, run `compare` with `--source` and `--private`. Every command
+prints only `OK` or `DENIED`. No command changes SOURCE, and no command overwrites or deletes anything.
+
+| Folder | Content |
+|---|---|
+| PUBLIC | `tree.tar.age` (the encrypted archive, which includes all names) |
+| PRIVATE | `identity` (the key), `freeze.json` (the frozen digests and the number of items), `seal.json` (the digests of the key and of the encrypted archive) |
+
+Keep PUBLIC and PRIVATE in separate places, and back up both. Store the backup of PRIVATE privately and
+apart from PUBLIC. Without `identity`, nobody can open the archive, including you.
+
+The archive also opens with standard tools. In Bash, this command prints the `archive_sha256` value of
+`freeze.json`:
+
+```sh
+(set -o pipefail; age -d -i demo/key/identity demo/cold/tree.tar.age | sha256sum)
+```
+
+The digest counts only if the command succeeds. Without `pipefail`, a failed decryption can still print a
+digest and exit without an error. `verify` is the authoritative check, because it also checks the key and
+the encrypted archive.
+
+Replace `sha256sum` with `tar -tv` to list the archive. The list shows the original names, so do not print
+it in a shared log. An extracted copy has the original links and setuid bits.
+
+The script runs this command with SOURCE as its working directory. The output goes directly to `age`, so
+nothing is written inside SOURCE and no unencrypted archive is stored:
+
+```sh
+LC_ALL=C tar -c --format=posix --sort=name --numeric-owner --one-file-system --acls --xattrs \
+  '--xattrs-include=*' --atime-preserve=system \
+  '--pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime' -f - .
+```
+
+The archive keeps content, names, link text, permissions, owner and group numbers, modification and change
+times, and the extended attributes and access control lists that your account can read. It does not keep
+access times, creation times or the layout of sparse files. The script refuses files with more than one hard
+link, sockets, pipes, devices, unreadable items, and other file systems mounted inside SOURCE.
+
+If `seal` stopped before it printed `OK`, run `verify` first. If `verify` prints `OK`, the pair is finished.
+Otherwise, keep the old folders and try again:
+
+1. Run `freeze` with a new PRIVATE path.
+2. Run `compare` with the old PRIVATE path. If it prints `DENIED`, stop, because SOURCE is no longer what
+   you froze first.
+3. Run `seal` with the new PRIVATE path and a PUBLIC path that does not exist.
+
+A stopped `seal` can leave a key in the old PRIVATE folder, and an encrypted folder beside PUBLIC whose name
+is `.cold-` and 32 characters.
+
 ## Other commands
 
 `import`, `grant`, `run` and `recover` work as before. Run `python3 -IS paw.pyz COMMAND --help` for
